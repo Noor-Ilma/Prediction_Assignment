@@ -1,0 +1,137 @@
+---
+title: "Prediction_Assignment"
+author: "Noor Ilma"
+date: "10/25/2025"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    theme: cosmo
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+
+# Load all required packages
+library(caret)
+library(randomForest)
+library(rpart)
+library(dplyr)
+library(rattle) 
+
+# Define file names and URLs
+trainFile <- "pml-training.csv"
+testFile  <- "pml-testing.csv"
+trainUrl <- "https://d396qusza40orc.cloudfront.net/predmachlearn/pml-training.csv"
+testUrl  <- "https://d396qusza40orc.cloudfront.net/predmachlearn/pml-testing.csv"
+
+# Download files if they don't exist
+if (!file.exists(trainFile)) {
+    download.file(trainUrl, destfile = trainFile, method = "curl")
+}
+if (!file.exists(testFile)) {
+    download.file(testUrl, destfile = testFile, method = "curl")
+}
+```
+
+Practical Machine Learning Project: Weight Lifting Exercise Quality
+Background
+This project aims to predict the quality of weight lifting execution, captured in the variable classe (A through E). The analysis uses data from accelerometers on multiple body points. Our goal is to develop a highly accurate model capable of generalizing to unseen data.
+
+Data
+The training data for this project is available at: https://d396qusza40orc.cloudfront.net/predmachlearn/pml-training.csv The test data for final submission is available at: https://d396qusza40orc.cloudfront.net/predmachlearn/pml-testing.csv
+
+Analysis
+Loading and Inspecting Data
+```{r load_data}
+training = read.csv(trainFile, na.strings=c("NA","#DIV/0!",""))
+testing  = read.csv(testFile,  na.strings=c("NA","#DIV/0!",""))
+
+cat("Initial Training Data Dimensions:", dim(training), "\n")
+cat("Initial Testing Data Dimensions:", dim(testing), "\n")
+```
+
+
+Data Cleaning and Partitioning
+We perform the following cleaning steps:
+
+Remove columns with any missing values.
+
+Remove irrelevant metadata columns.
+
+Convert classe to a factor.
+
+Split the data into a 70% training set and a 30% validation set (for OSE estimation).
+```{r data_cleaning_split}
+# Remove columns with NA
+na_cols_to_remove <- names(training)[colSums(is.na(training)) > 0]
+
+# Remove metadata columns
+metadata_cols <- c("X", "user_name", "raw_timestamp_part_1", "raw_timestamp_part_2",
+                   "cvtd_timestamp", "new_window", "num_window")
+
+# Clean datasets
+train_clean <- training %>% select(-all_of(na_cols_to_remove), -all_of(metadata_cols))
+test_clean  <- testing %>% select(-all_of(na_cols_to_remove), -all_of(metadata_cols))
+
+# Convert outcome variable to factor
+train_clean$classe <- as.factor(train_clean$classe)
+
+# Split data: 70% training / 30% validation
+set.seed(56789)
+inTrain = createDataPartition(y=train_clean$classe, p=0.7, list=FALSE)
+training.set = train_clean[inTrain,]
+testing.set  = train_clean[-inTrain,] # Validation Set
+
+cat("\nFinal Cleaned Training Set Dimensions:", dim(training.set), "\n")
+cat("Validation Set Dimensions:", dim(testing.set), "\n")
+```
+
+Model 1: Decision Tree
+A baseline Decision Tree model is created using the rpart method.
+```{r model_decision_tree}
+set.seed(56789)
+modelTree = train(classe ~ ., data = training.set, method = "rpart")
+
+# Plot tree
+rattle::fancyRpartPlot(modelTree$finalModel)
+
+# Predictions and Confusion Matrix on validation set
+pred.tree = predict(modelTree, testing.set)
+cmTree <- confusionMatrix(pred.tree, testing.set$classe)
+cat("\nDecision Tree Accuracy:", round(cmTree$overall['Accuracy'], 4))
+```
+Model 2: Random Forest
+A Random Forest model is trained using 5-fold cross-validation.
+```{r model_random_forest}
+set.seed(56789)
+rf.fit = train(
+    classe ~ .,
+    data = training.set,
+    method = "rf",
+    trControl = trainControl(method = "cv", number = 5),
+    ntree = 100
+)
+
+# Print optimal mtry and CV results
+rf.fit
+
+# Predictions and Confusion Matrix on validation set
+pred.rf = predict(rf.fit, testing.set)
+cmRF <- confusionMatrix(pred.rf, testing.set$classe)
+
+cat("\nRandom Forest Accuracy:", round(cmRF$overall['Accuracy'], 4), "\n")
+cat("Random Forest Confusion Matrix:\n")
+cmRF
+```
+Results and Final PredictionThe Random Forest model achieved an accuracy of 0.9988 on the validation set, far outperforming the Decision Tree. This model is chosen as the final predictor.Estimated Out-of-Sample Error (OSE): $1 - 0.9988 = 0.0012$Final Predictions for Test Set (20 Cases)
+
+```{r final_prediction}
+# Prepare final test set (remove 'problem_id' which is the last column)
+testing_final <- test_clean[, -ncol(test_clean)]
+
+# Predict 20 test cases using the chosen Random Forest model
+pred.validation = predict(rf.fit, testing_final)
+cat("--- Final 20 Predictions ---\n")
+pred.validation
+```
